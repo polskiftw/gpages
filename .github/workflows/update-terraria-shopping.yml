@@ -37,15 +37,25 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Test Wiki refresh error handling
         run: python terraria-shopping/tests/test_wiki_refresh.py
       - name: Build recipe graph
-        run: python terraria-shopping/scripts/build_data.py
+        run: |
+          cp terraria-shopping/data.generated.js "$RUNNER_TEMP/terraria-data-previous.js"
+          python terraria-shopping/scripts/build_data.py
       - name: Resolve Desktop recipe revisions
         run: python terraria-shopping/scripts/repair_recipe_revisions.py
+      - name: Generate and verify recipe ingredient search
+        run: |
+          node terraria-shopping/scripts/build_search_index.js --previous "$RUNNER_TEMP/terraria-data-previous.js"
+          node terraria-shopping/scripts/build_search_index.js --check
+          node --test terraria-shopping/tests/test_search.js
       - name: Build availability badges
         run: python terraria-shopping/scripts/build_availability.py
       - name: Repair acquisition source badges

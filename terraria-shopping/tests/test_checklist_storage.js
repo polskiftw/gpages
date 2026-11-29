@@ -6,7 +6,8 @@ const {join} = require('node:path');
 const {test} = require('node:test');
 const {runInNewContext} = require('node:vm');
 
-const app = readFileSync(join(__dirname, '..', 'app.js'), 'utf8');
+const app = readFileSync(join(__dirname, '..', 'recipe-planner.js'), 'utf8')+'\n'+
+  readFileSync(join(__dirname, '..', 'app.js'), 'utf8');
 const v1 = 'terraria-shopping-progress-v1';
 const v2 = 'terraria-shopping-progress-v2';
 const favorites = 'terraria-shopping-favorites-v1';
