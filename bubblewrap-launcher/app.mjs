@@ -1,4 +1,14 @@
-import {TOOL_GROUPS, makePreset, validateProfile, buildLauncher} from "./generator.mjs";
+import * as generator from "./generator.mjs?v=20261129-usb2";
+
+// An old cached generator must not silently omit permissions selected in the UI.
+const EXPECTED_GENERATOR_VERSION = "20261129-usb2";
+if (generator.GENERATOR_VERSION !== EXPECTED_GENERATOR_VERSION) {
+  document.getElementById("validBadge").textContent = "Version mismatch";
+  document.getElementById("scriptOutput").value = "# The launcher generator is out of date. Hard-refresh the page (Ctrl+Shift+R) and try again.";
+  document.getElementById("feedback").textContent = "The browser loaded mismatched launcher files. Downloading is disabled until the versions agree.";
+  throw new Error("Bubblewrap generator version mismatch");
+}
+const {TOOL_GROUPS, makePreset, validateProfile, buildLauncher} = generator;
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = "gpages-bubblewrap-profile-v1";

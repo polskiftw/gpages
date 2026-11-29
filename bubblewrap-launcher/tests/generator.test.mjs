@@ -5,7 +5,7 @@ import {tmpdir} from "node:os";
 import {createServer} from "node:net";
 import path from "node:path";
 import {spawnSync} from "node:child_process";
-import {buildLauncher, makePreset, validateProfile} from "../generator.mjs";
+import {buildLauncher, makePreset, validateProfile, GENERATOR_VERSION} from "../generator.mjs";
 
 function make(options = {}) {
   return {...makePreset("empty"), ...options};
@@ -793,4 +793,17 @@ test("hardware discovery skips absent devices and emits useful warnings", () => 
     assert.match(result.stderr, /no requested hidraw nodes/);
     assert.doesNotMatch(readFileSync(ctx.capture, "utf8"), /--dev-bind-try/);
   } finally { ctx.clean(); }
+});
+
+// Keep the browser module graph and exported generator revision in sync.
+test("browser cache keys match the generator revision and stale builds cannot download", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../app.mjs", import.meta.url), "utf8");
+  assert.ok(html.includes('src="./app.mjs?v=' + GENERATOR_VERSION + '"'));
+  assert.ok(app.includes('from "./generator.mjs?v=' + GENERATOR_VERSION + '"'));
+  assert.ok(app.includes('EXPECTED_GENERATOR_VERSION = "' + GENERATOR_VERSION + '"'));
+  assert.ok(app.includes("generator.GENERATOR_VERSION !== EXPECTED_GENERATOR_VERSION"));
+  assert.match(html, /id="downloadScript" type="button" disabled/);
+  assert.match(html, /id="copyScript" type="button" disabled/);
+  assert.ok(buildLauncher(make({usb:true, hidraw:true, usbId:"0b05:1866"})).script.includes("# Generator revision: " + GENERATOR_VERSION));
 });

@@ -11,7 +11,7 @@
 </head>
 <body>
 <main>
-  <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side</span></div>
+  <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side · 20261129-usb2</span></div>
   <h1>Bubblewrap Launcher Generator</h1>
   <p class="subtitle">Click together a sandbox and download a ready-to-edit <code>start-isolated.sh</code>. Choose which host folders it can see, what it can change, and whether it gets network, GPU, CUDA, desktop, audio, USB, or raw HID access.</p>
 
@@ -155,13 +155,13 @@
 
     <aside class="output-column">
       <section class="card output" aria-labelledby="previewTitle">
-        <div class="section-head"><div><h2 id="previewTitle">Generated launcher</h2><p class="hint">Live preview; updates as you edit.</p></div><span id="validBadge" class="status-badge">Valid</span></div>
+        <div class="section-head"><div><h2 id="previewTitle">Generated launcher</h2><p class="hint">Live preview; updates as you edit.</p></div><span id="validBadge" class="status-badge">Loading</span></div>
         <div id="summary" class="summary"></div>
         <div id="feedback" class="feedback" aria-live="polite"></div>
         <textarea id="scriptOutput" readonly spellcheck="false" aria-label="Generated Bash launcher"></textarea>
         <div class="buttons">
-          <button id="downloadScript" type="button" class="primary">Download start-isolated.sh</button>
-          <button id="copyScript" type="button" class="secondary">Copy script</button>
+          <button id="downloadScript" type="button" disabled class="primary">Download start-isolated.sh</button>
+          <button id="copyScript" type="button" disabled class="secondary">Copy script</button>
         </div>
         <p class="hint" id="downloadHint">If you want to use your existing bridge, back up its current <code>start-isolated.sh</code>, put the generated file at the path your wrapper already calls, and test it before switching. The wrapper/tunnel itself is not changed.</p>
       </section>
@@ -181,6 +181,6 @@
   </div>
   <footer>Based on <a href="https://github.com/containers/bubblewrap">Bubblewrap</a>. Namespace isolation limits access but cannot make malicious host files, drivers, or writable mounts harmless. Review the generated launcher before using it with untrusted code.</footer>
 </main>
-<script type="module" src="./app.mjs"></script>
+<script type="module" src="./app.mjs?v=20261129-usb2"></script>
 </body>
 </html>
