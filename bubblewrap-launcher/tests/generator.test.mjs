@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync} from "node:fs";
+import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, symlinkSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {createServer} from "node:net";
 import path from "node:path";
@@ -166,7 +166,7 @@ test("all profile controls have shared render and input-event bindings", () => {
   const fields = [...block[1].matchAll(/\["([^"]+)", "([^"]+)"\]/g)];
   const ids = fields.map((match) => match[1]);
   assert.equal(ids.length, new Set(ids).size, "Duplicate bound field");
-  for (const required of ["launchMode", "mcpHostDir", "audio"]) {
+  for (const required of ["launchMode", "mcpHostDir", "audio", "usb", "hidraw", "usbId"]) {
     assert.ok(ids.includes(required), "Missing UI event binding for " + required);
   }
   assert.equal((app.match(/for \(const \[id, key\] of PROFILE_FIELDS\)/g) || []).length, 2,
@@ -689,4 +689,108 @@ test("native PipeWire supports runtime override and clears inherited client over
     assert.equal(countArg(args, "--unsetenv", "PIPEWIRE_REMOTE"), 1);
     assert.equal(countArg(args, "--clearenv"), 0);
   });
+});
+
+test("USB and raw HID are off by default and for old profiles", () => {
+  for (const name of ["empty", "bridge", "developer", "minecraft"]) {
+    const p = makePreset(name);
+    delete p.usb; delete p.hidraw; delete p.usbId;
+    const {profile, errors} = validateProfile(p);
+    assert.deepEqual(errors, []);
+    assert.equal(profile.usb, false);
+    assert.equal(profile.hidraw, false);
+    assert.equal(profile.usbId, "");
+    assert.doesNotMatch(buildLauncher(p).script, /\/dev\/bus\/usb|\/dev\/hidraw/);
+  }
+});
+test("USB and raw HID are independent, with strict optional VID:PID filtering", () => {
+  const usb = buildLauncher(make({usb: true})).script;
+  const hid = buildLauncher(make({hidraw: true})).script;
+  syntax(usb); syntax(hid);
+  assert.match(usb, /--dev-bind-try \/dev\/bus\/usb \/dev\/bus\/usb/);
+  assert.doesNotMatch(usb, /\/dev\/hidraw/);
+  assert.match(hid, /for node in \/dev\/hidraw/);
+  assert.doesNotMatch(hid, /\/dev\/bus\/usb/);
+  const p = make({usb: true, hidraw: true, usbId: " 0B05:1866 ", gpu: "nvidia"});
+  const {profile, errors, warnings} = validateProfile(p);
+  assert.deepEqual(errors, []);
+  assert.equal(profile.usbId, "0b05:1866");
+  assert.ok(warnings.some(w => w.includes("Host device permissions")));
+  const script = buildLauncher(p).script;
+  syntax(script);
+  assert.match(script, /usb_filter='0b05:1866'/);
+  assert.doesNotMatch(script, /--dev-bind-try \/dev\/bus\/usb \/dev\/bus\/usb/);
+  assert.equal((script.match(/--dir \/sys\b/g) || []).length, 1);
+  assert.equal((script.match(/\/sys\/devices(?= |;)/g) || []).length, 1);
+  assert.match(script, /--unshare-net/);
+  assert.throws(() => buildLauncher(make({hidraw: true, usbId: "0b05:1866; id"})));
+  assert.throws(() => buildLauncher(make({usb: "false"})));
+  assert.throws(() => buildLauncher(make({usb: true, mounts: [{source: "/dev/bus/usb", target: "/dev/bus/usb", access: "rw"}]})));
+});
+test("filtered hardware launcher matches only the requested USB device and its HID interface", () => {
+  const ctx = runWithBwrapStub(make({usb: true, hidraw: true, usbId: "0b05:1866"}), ["/bin/true"]);
+  try {
+    const root = ctx.dir;
+    // Synthetic sysfs trees and character-device symlinks; never access real USB devices.
+    const devs = root + "/sys/devices";
+    const usbSys = root + "/sys/bus/usb/devices";
+    const hidSys = root + "/sys/class/hidraw";
+    const bus = root + "/dev/bus/usb";
+    mkdirSync(usbSys, {recursive: true});
+    mkdirSync(bus + "/001", {recursive: true});
+    for (const [i, vendor, product] of [[0, "0b05", "1866"], [1, "1234", "5678"]]) {
+      const device = devs + "/usb1/1-" + (i + 1);
+      const intf = device + "/interface/hid";
+      mkdirSync(intf, {recursive: true});
+      for (const [key, value] of Object.entries({idVendor: vendor, idProduct: product, busnum: "1", devnum: String(i + 2)})) {
+        writeFileSync(device + "/" + key, value + "\n");
+      }
+      symlinkSync(device, usbSys + "/1-" + (i + 1));
+      mkdirSync(hidSys + "/hidraw" + i, {recursive: true});
+      symlinkSync(intf, hidSys + "/hidraw" + i + "/device");
+      symlinkSync("/dev/null", root + "/dev/hidraw" + i);
+      symlinkSync("/dev/null", bus + "/001/00" + (i + 2));
+    }
+    // Non-USB HID and a mismatched USB device downstream of a matching hub must not match.
+    const nonUsb = devs + "/virtual/hid";
+    mkdirSync(nonUsb, {recursive: true});
+    mkdirSync(hidSys + "/hidraw2", {recursive: true});
+    symlinkSync(nonUsb, hidSys + "/hidraw2/device");
+    symlinkSync("/dev/null", root + "/dev/hidraw2");
+    const downstream = devs + "/usb1/1-1/1-1.1";
+    mkdirSync(downstream + "/hid", {recursive: true});
+    writeFileSync(downstream + "/idVendor", "9999\n");
+    writeFileSync(downstream + "/idProduct", "aaaa\n");
+    mkdirSync(hidSys + "/hidraw3", {recursive: true});
+    symlinkSync(downstream + "/hid", hidSys + "/hidraw3/device");
+    symlinkSync("/dev/null", root + "/dev/hidraw3");
+    // Rewrite only test paths, leaving production scripts fixed to actual Linux paths.
+    let script = readFileSync(ctx.scriptPath, "utf8");
+    for (const fixed of ["/sys/devices", "/sys/bus/usb/devices", "/sys/class/hidraw", "/dev/bus/usb", "/dev/hidraw"]) {
+      script = script.replaceAll(fixed, root + fixed);
+    }
+    syntax(script);
+    writeFileSync(ctx.scriptPath, script);
+    const result = ctx.run();
+    assert.equal(result.status, 0, result.stderr);
+    const args = readFileSync(ctx.capture, "utf8").split("\n");
+    const devices = args.flatMap((arg, index) => arg === "--dev-bind-try" ? [args[index + 1]] : []);
+    assert.deepEqual(devices, [bus + "/001/002", root + "/dev/hidraw0"]);
+    assert.doesNotMatch(result.stderr, /no raw USB nodes|no requested hidraw nodes/);
+  } finally { ctx.clean(); }
+});
+test("hardware discovery skips absent devices and emits useful warnings", () => {
+  const ctx = runWithBwrapStub(make({usb: true, hidraw: true, usbId: "0b05:1866"}));
+  try {
+    let script = readFileSync(ctx.scriptPath, "utf8");
+    for (const fixed of ["/sys/bus/usb/devices", "/dev/hidraw"]) {
+      script = script.replaceAll(fixed, ctx.dir + "/absent" + fixed);
+    }
+    writeFileSync(ctx.scriptPath, script);
+    const result = ctx.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /no raw USB nodes matching 0b05:1866/);
+    assert.match(result.stderr, /no requested hidraw nodes/);
+    assert.doesNotMatch(readFileSync(ctx.capture, "utf8"), /--dev-bind-try/);
+  } finally { ctx.clean(); }
 });

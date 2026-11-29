@@ -20,6 +20,9 @@ const BASE = {
   cudaToolkit: false,
   wayland: false,
   audio: "none",
+  usb: false,
+  hidraw: false,
+  usbId: "",
   pid: true,
   ipc: true,
   uts: true,
@@ -102,6 +105,13 @@ export function validateProfile(input) {
   if (p.launchMode === "mcp" && !isHostPath(p.mcpHostDir)) errors.push("MCP server host folder must be an absolute path, ~/path, or $HOME/path.");
   if (!["none", "dri", "nvidia"].includes(p.gpu)) errors.push("Choose a valid GPU mode.");
   if (!["none", "pipewire", "pulse", "both"].includes(p.audio)) errors.push("Choose a valid audio mode.");
+  if (typeof p.usb !== "boolean" || typeof p.hidraw !== "boolean") errors.push("USB and HID access must be true or false.");
+  if (typeof p.usbId !== "string" || (p.usbId.trim() && !/^[0-9a-f]{4}:[0-9a-f]{4}$/i.test(p.usbId.trim()))) {
+    errors.push("USB device filter must be empty or a vendor:product ID (four hexadecimal digits each, e.g. 0b05:1866).");
+  } else {
+    p.usbId = p.usbId.trim().toLowerCase();
+  }
+  const deviceAccess = p.usb === true || p.hidraw === true;
   const audioEnabled = p.audio !== "none";
   const inRun = (s) => s === "/run" || s.startsWith("/run/");
   if (!isTargetPath(p.workdir) || p.workdir === "/") errors.push("Working directory must be an absolute sandbox path.");
@@ -124,6 +134,11 @@ export function validateProfile(input) {
     if (!isTargetPath(m.target)) errors.push("Mount " + (i + 1) + ": sandbox path must be absolute, without . or .. segments.");
     if (reserved.has(m.target)) errors.push("Mount " + (i + 1) + ": " + m.target + " is reserved for the sandbox runtime.");
     if (audioEnabled && inRun(m.target)) errors.push("Mount " + (i + 1) + ": audio passthrough reserves /run for the private session runtime. Use a different destination.");
+    if (deviceAccess && (m.target === "/dev/bus" && p.usb ||
+        p.usb && (m.target === "/dev/bus/usb" || m.target.startsWith("/dev/bus/usb/")) ||
+        p.hidraw && /^\/dev\/hidraw[0-9]+(?:\/|$)/.test(m.target))) {
+      errors.push("Mount " + (i + 1) + ": conflicts with automatic USB/HID device access. Remove the manual device mount.");
+    }
     if (destinations.has(m.target)) errors.push("Mount " + (i + 1) + ": duplicate sandbox destination " + m.target + ".");
     if (p.launchMode === "mcp" && (m.target === "/opt" || m.target === "/opt/mcp")) errors.push("Mount " + (i + 1) + ": /opt/mcp is reserved for the automatically mounted MCP server.");
     destinations.add(m.target);
@@ -181,6 +196,9 @@ export function validateProfile(input) {
   if (p.runtime === "selected") warnings.push("Selected tools mode is best-effort, not a strict execution whitelist: interpreters, shared libraries, and scripts can still execute other code. Complex tools may need full runtime.");
   if (p.network) warnings.push("Network ON shares the host network namespace; it is not an outbound-only firewall.");
   if (p.gpu !== "none") warnings.push("GPU device access exposes real host hardware interfaces and increases sandbox privileges.");
+  if (p.usb === true) warnings.push(p.usbId ? "USB access exposes raw USB device nodes matching " + p.usbId + "; device commands can change hardware state." : "USB access exposes the entire host USB bus, potentially including keyboards, storage, and security devices.");
+  if (p.hidraw === true) warnings.push(p.usbId ? "Raw HID access exposes HID interfaces of USB devices matching " + p.usbId + "; reports can read or change hardware state." : "Raw HID access exposes every detected host hidraw device, potentially including keyboards and other sensitive input devices.");
+  if (deviceAccess) warnings.push("USB/HID access also exposes read-only sysfs hardware discovery metadata (not limited to the ID filter). Host device permissions still apply; use appropriate host udev permissions, not root. Filtered devices and hidraw nodes are discovered at launch; restart after reconnecting them.");
   if (p.cudaToolkit && p.gpu !== "nvidia") warnings.push("CUDA toolkit access does not itself grant NVIDIA GPU device access.");
   if (p.wayland) warnings.push("Wayland socket access permits interaction with the desktop session, not merely GPU compute.");
   if (audioEnabled) warnings.push("Audio socket access may allow playback, microphone or monitor recording, and control of the host audio session. Read-only socket mounts do not restrict protocol permissions.");
@@ -373,12 +391,92 @@ export function buildLauncher(input) {
   if (p.gpu === "dri" || p.gpu === "nvidia") {
     lines.push(
       "# Direct Rendering Infrastructure nodes (actual host GPU devices).",
-      "if [[ -d /dev/dri ]]; then bwrap_args+=(--dev-bind /dev/dri /dev/dri); fi",
-      "# Share only GPU-relevant sysfs metadata (not the entire host /sys).",
+      "if [[ -d /dev/dri ]]; then bwrap_args+=(--dev-bind /dev/dri /dev/dri); fi"
+    );
+  }
+  // Share discovery metadata once, even when GPU and USB/HID are combined.
+  const sysfsPaths = new Set();
+  if (p.gpu !== "none") {
+    for (const path of ["/sys/module", "/sys/bus/pci", "/sys/class/drm", "/sys/devices", "/sys/dev/char"]) sysfsPaths.add(path);
+  }
+  if (p.usb || p.hidraw) {
+    for (const path of ["/sys/bus/usb", "/sys/devices", "/sys/dev/char"]) sysfsPaths.add(path);
+  }
+  if (p.hidraw) {
+    for (const path of ["/sys/bus/hid", "/sys/class/hidraw"]) sysfsPaths.add(path);
+  }
+  if (sysfsPaths.size) {
+    lines.push(
+      "# Share selected read-only sysfs discovery metadata, not all of /sys.",
       "bwrap_args+=(--dir /sys)",
-      "for path in /sys/module /sys/bus/pci /sys/class/drm /sys/devices /sys/dev/char; do",
+      "for path in " + [...sysfsPaths].join(" ") + "; do",
       "  [[ ! -d \"$path\" ]] || bwrap_args+=(--ro-bind \"$path\" \"$path\")",
       "done"
+    );
+  }
+  if ((p.usb || p.hidraw) && p.usbId) {
+    lines.push(
+      "# Match USB vendor/product IDs using host sysfs before entering the sandbox.",
+      "usb_filter=" + shellQuote(p.usbId),
+      "usb_matches() {",
+      "  local vendor product",
+      "  [[ -r \"$1/idVendor\" && -r \"$1/idProduct\" ]] || return 1",
+      "  read -r vendor < \"$1/idVendor\" || return 1",
+      "  read -r product < \"$1/idProduct\" || return 1",
+      "  [[ \"@@{vendor,,}:@@{product,,}\" == \"$usb_filter\" ]]",
+      "}"
+    );
+  }
+  if (p.usb && !p.usbId) {
+    lines.push(
+      "# All raw USB devices; the host bus directory includes later hotplug nodes.",
+      "if [[ -d /dev/bus/usb ]]; then",
+      "  bwrap_args+=(--dev-bind-try /dev/bus/usb /dev/bus/usb)",
+      "else",
+      "  echo 'Warning: /dev/bus/usb not found on host.' >&2",
+      "fi"
+    );
+  }
+  if (p.usb && p.usbId) {
+    lines.push(
+      "# Filtered USB: bind matching character devices only, not their bus directory.",
+      "usb_count=0",
+      "for device in /sys/bus/usb/devices/*; do",
+      "  usb_matches \"$device\" || continue",
+      "  [[ -r \"$device/busnum\" && -r \"$device/devnum\" ]] || continue",
+      "  read -r bus < \"$device/busnum\" || continue",
+      "  read -r number < \"$device/devnum\" || continue",
+      "  [[ \"$bus\" =~ ^[0-9]{1,3}$ && \"$number\" =~ ^[0-9]{1,3}$ ]] || continue",
+      "  printf -v node '/dev/bus/usb/%03d/%03d' \"$((10#$bus))\" \"$((10#$number))\"",
+      "  [[ -c \"$node\" ]] || continue",
+      "  bwrap_args+=(--dev-bind-try \"$node\" \"$node\")",
+      "  usb_count=$((usb_count + 1))",
+      "done",
+      "(( usb_count > 0 )) || echo \"Warning: no raw USB nodes matching $usb_filter found on host.\" >&2"
+    );
+  }
+  if (p.hidraw) {
+    lines.push(
+      "# Raw HID nodes are discovered on every launch, not in the browser.",
+      "hid_count=0",
+      "for node in /dev/hidraw[0-9]*; do",
+      "  [[ -c \"$node\" && \"$node\" =~ ^/dev/hidraw[0-9]+$ ]] || continue",
+      ...(p.usbId ? [
+        "  device=\"$(readlink -f -- \"/sys/class/hidraw/@@{node##*/}/device\")\" || continue",
+        "  # Walk up from the HID interface to its USB-device ancestor.",
+        "  matched=false",
+        "  while [[ \"$device\" == /sys/devices/* ]]; do",
+        "    if usb_matches \"$device\"; then matched=true; break; fi",
+        "    # Stop at the first USB device; never match an upstream USB hub.",
+        "    [[ ! -r \"$device/idVendor\" || ! -r \"$device/idProduct\" ]] || break",
+        "    device=\"@@{device%/*}\"",
+        "  done",
+        "  [[ \"$matched\" == true ]] || continue"
+      ] : []),
+      "  bwrap_args+=(--dev-bind-try \"$node\" \"$node\")",
+      "  hid_count=$((hid_count + 1))",
+      "done",
+      "(( hid_count > 0 )) || echo 'Warning: no requested hidraw nodes found on host.' >&2"
     );
   }
   if (p.gpu === "nvidia") {
