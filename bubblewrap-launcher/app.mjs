@@ -8,6 +8,7 @@ const PROFILE_FIELDS = [
   ["home", "home"], ["runtime", "runtime"], ["gpu", "gpu"], ["extraTools", "extraTools"],
   ["launchMode", "launchMode"], ["mcpHostDir", "mcpHostDir"],
   ["network", "network"], ["cudaToolkit", "cudaToolkit"], ["wayland", "wayland"], ["audio", "audio"],
+  ["usb", "usb"], ["hidraw", "hidraw"], ["usbId", "usbId"],
   ["pid", "pid"], ["ipc", "ipc"], ["uts", "uts"], ["clearenv", "clearenv"],
   ["privateIdentity", "privateIdentity"]
 ];
@@ -250,6 +251,7 @@ function update() {
     profile.network ? "host network" : "network isolated",
     (profile.gpu === "nvidia" ? "NVIDIA + DRI" : profile.gpu === "dri" ? "DRI only" : "no GPU"),
     ({none: "audio off", pipewire: "PipeWire audio", pulse: "PulseAudio-compatible audio", both: "PipeWire + PulseAudio audio"})[checked.audio] || "invalid audio mode",
+    (checked.usb || checked.hidraw) ? [checked.usb ? "USB" : "", checked.hidraw ? "raw HID" : ""].filter(Boolean).join(" + ") + (checked.usbId ? " (" + checked.usbId + ")" : " (all devices)") : "USB/HID off",
     profile.launchMode === "mcp" ? "MCP server on startup" : "interactive shell on startup",
     profile.privateIdentity ? "private identity files" : "host identity files",
     profile.runtime === "full" ? "full system tools" : new Set([...checked.tools, "bash", "sh", "env"]).size + " selected tools incl. shell essentials"

@@ -13,7 +13,7 @@
 <main>
   <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side</span></div>
   <h1>Bubblewrap Launcher Generator</h1>
-  <p class="subtitle">Click together a sandbox and download a ready-to-edit <code>start-isolated.sh</code>. Choose which host folders it can see, what it can change, and whether it gets network, GPU, CUDA, desktop, or audio access.</p>
+  <p class="subtitle">Click together a sandbox and download a ready-to-edit <code>start-isolated.sh</code>. Choose which host folders it can see, what it can change, and whether it gets network, GPU, CUDA, desktop, audio, USB, or raw HID access.</p>
 
   <section class="card intro">
     <strong>Everything happens in this browser tab.</strong> Nothing runs on GitHub Pages, and no paths are uploaded. The downloaded script will run locally on Linux with your own user privileges. <strong>Start with a preset, adjust the permissions, then inspect the script before running it.</strong>
@@ -122,8 +122,24 @@
         <p class="hint">GPU access uses existing device nodes, not a second driver installation. The script discovers NVIDIA devices and CUDA paths <strong>when launched</strong>, so it can adapt to driver updates.</p>
       </section>
 
+      <section class="card" aria-labelledby="hardwareTitle">
+        <h2 id="hardwareTitle">6. USB &amp; hardware devices</h2>
+        <label class="toggle">
+          <input id="usb" type="checkbox">
+          <span><strong>Allow raw USB access</strong><small>Expose real USB character devices (libusb, hardware programmers, controllers). With no filter, the entire USB bus is exposed.</small></span>
+        </label>
+        <label class="toggle">
+          <input id="hidraw" type="checkbox">
+          <span><strong>Allow raw HID access (hidraw)</strong><small>Expose detected <code>/dev/hidraw*</code> nodes for hardware controllers, RGB lighting and other HID tools. Independent of raw USB access.</small></span>
+        </label>
+        <label class="field"><span>Optional USB vendor:product filter (applies to both)</span>
+          <input id="usbId" type="text" spellcheck="false" placeholder="0b05:1866" maxlength="9">
+        </label>
+        <p class="hint">Use the ID from <code>lsusb</code> (four hexadecimal digits, colon, four digits). A blank filter allows all devices for the enabled switches, including potentially sensitive input hardware. With a filter, matching USB and HID interfaces are found at launch; non-USB HID devices are excluded. Read-only hardware discovery metadata is also shared. Existing host device permissions apply; reconnecting filtered USB or HID devices may require a launcher restart.</p>
+      </section>
+
       <details class="card advanced">
-        <summary>6. Advanced isolation &amp; environment</summary>
+        <summary>7. Advanced isolation &amp; environment</summary>
         <div class="advanced-content">
           <label class="toggle"><input id="pid" type="checkbox"><span><strong>Separate PID namespace</strong><small>Sandbox sees its own process tree.</small></span></label>
           <label class="toggle"><input id="ipc" type="checkbox"><span><strong>Separate IPC namespace</strong><small>Isolate System V shared memory and message queues.</small></span></label>
