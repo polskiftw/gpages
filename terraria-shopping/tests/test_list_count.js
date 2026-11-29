@@ -5,7 +5,8 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {test} = require('node:test');
 const {runInNewContext} = require('node:vm');
-const app = readFileSync(join(__dirname, '..', 'app.js'), 'utf8');
+const app = readFileSync(join(__dirname, '..', 'recipe-planner.js'), 'utf8')+'\n'+
+  readFileSync(join(__dirname, '..', 'app.js'), 'utf8');
 
 function openList({acquired = {}, missing = false, fish = false} = {}) {
   const nodes = new Map();

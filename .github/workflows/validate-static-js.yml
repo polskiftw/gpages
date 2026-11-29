@@ -34,6 +34,8 @@ jobs:
           echo "Static JavaScript syntax looks good."
       - name: Test checklist storage
         run: node --test terraria-shopping/tests/test_checklist_storage.js
+      - name: Check recipe ingredient index regeneration
+        run: node terraria-shopping/scripts/build_search_index.js --check
       - name: Test search matching
         run: node --test terraria-shopping/tests/test_search.js
       - name: Test ingredient list counts

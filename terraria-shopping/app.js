@@ -9,41 +9,13 @@ const generatedFishing=window.TERRARIA_GENERATED_FISHING||{};
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const search=$('#search'), sort=$('#sort'), missingOnly=$('#missingOnly'), fishMode=$('#fishMode'), content=$('#content'), stats=$('#stats'), status=$('#status'), clearSearch=$('#clearSearch');
 const PAGE=80;
-// Match straight or curly apostrophes and omitted punctuation without changing item names.
-const searchText=s=>s.toLowerCase().replace(/['’]/g,'');
+const {makePlanner,searchText,curatedSearchSignature,SEARCH_INDEX_VERSION}=window.TerrariaPlanner;
 let view='projects', shown=PAGE;
 
 const recipes=Array.isArray(D.recipes)?D.recipes:[];
 const nodes=Array.isArray(D.nodes)?D.nodes:[];
 const graphReady=recipes.length>0&&nodes.length>0;
-const byResult=new Map();
-for(const r of recipes){if(!byResult.has(r.r))byResult.set(r.r,[]);byResult.get(r.r).push(r)}
-const ingredientUseCount=new Map();
-for(const r of recipes)for(const pair of r.i||[]){const name=String(pair[0]);ingredientUseCount.set(name,(ingredientUseCount.get(name)||0)+1)}
-const reciprocalRoleCache=new WeakMap();
-const processedBuildForm=name=>/\b(?:Platform|Wall)$/.test(String(name));
-function reciprocalIngredient(recipe){
-  const input=recipe.i||[];
-  if(input.length!==1)return'';
-  const ingredient=String(input[0][0]), ingredientQty=Math.max(1,Number(input[0][1])||1), resultQty=Math.max(1,Number(recipe.a)||1), result=String(recipe.r);
-  const reverse=(byResult.get(ingredient)||[]).some(r=>{const ri=r.i||[];return ri.length===1&&String(ri[0][0])===result&&Math.max(1,Number(ri[0][1])||1)===resultQty&&Math.max(1,Number(r.a)||1)===ingredientQty});
-  return reverse?ingredient:'';
-}
-function reciprocalRecipeRole(recipe){
-  if(reciprocalRoleCache.has(recipe))return reciprocalRoleCache.get(recipe);
-  const ingredient=reciprocalIngredient(recipe);
-  if(!ingredient){reciprocalRoleCache.set(recipe,'');return''}
-  const result=String(recipe.r), resultProcessed=processedBuildForm(result), ingredientProcessed=processedBuildForm(ingredient);
-  let role='ambiguous';
-  if(resultProcessed!==ingredientProcessed)role=resultProcessed?'forward':'inverse';
-  else{
-    const resultUses=ingredientUseCount.get(result)||0, ingredientUses=ingredientUseCount.get(ingredient)||0;
-    if(resultUses!==ingredientUses)role=ingredientUses>resultUses?'forward':'inverse';
-  }
-  reciprocalRoleCache.set(recipe,role);return role;
-}
-const planningRecipes=name=>(byResult.get(name)||[]).filter(recipe=>{const role=reciprocalRecipeRole(recipe);return role!=='inverse'&&role!=='ambiguous'});
-const displayRecipes=name=>(byResult.get(name)||[]).filter(recipe=>reciprocalRecipeRole(recipe)!=='inverse');
+const {planItem,planningRecipes,displayRecipes}=makePlanner(recipes);
 const nodeMap=new Map(nodes.map(n=>[n[0],{name:n[0],uniqueItems:Number(n[1])||0,endpoint:!!n[2]}]));
 const curatedByName=new Map(curatedProjects.map(p=>[p.name,p]));
 const legacyNameIds=new Map();
@@ -109,35 +81,6 @@ const checkedCount=()=>Object.values(acquired).filter(Boolean).length;
 // Apply local edits to the latest saved state, not this tab's startup copy.
 function setAcquired(key,v){acquired=readAcquired()??acquired;acquired[key]=!!v;if(!v)delete acquired[key];save();const open=new Set($$('details.project[open]').map(el=>el.dataset.name));render(open)}
 function checkbox(key,label){return `<input class="check" type="checkbox" data-key="${esc(key)}" ${acquired[key]?'checked':''} aria-label="Mark ${esc(label)} acquired">`}
-function addQty(map,name,qty){map.set(name,(map.get(name)||0)+qty)}
-function mergeLeaves(into,from){for(const [name,qty] of from)addQty(into,name,qty)}
-function totalQty(map){let n=0;for(const q of map.values())n+=q;return n}
-
-function planItem(name,qty=1,stack=new Set(),depth=0){
-  const options=planningRecipes(name);
-  if(!options.length||depth>48)return{leaves:new Map([[name,qty]]),cycles:0,steps:0};
-  if(stack.has(name))return{leaves:new Map(),cycles:1,steps:0,cycleTo:name};
-  const next=new Set(stack);next.add(name);
-  const candidates=[];let propagatedCycle='',cycleClosedHere=false;
-  for(const recipe of options){
-    const batches=Math.ceil(qty/Math.max(1,Number(recipe.a)||1));
-    const leaves=new Map();let steps=1,cycleTo='';
-    for(const pair of recipe.i||[]){
-      const childName=String(pair[0]), childQty=Math.max(1,Number(pair[1])||1)*batches;
-      const child=planItem(childName,childQty,next,depth+1);
-      if(child.cycleTo){cycleTo=child.cycleTo;break}
-      mergeLeaves(leaves,child.leaves);steps+=child.steps;
-    }
-    if(cycleTo){if(cycleTo===name)cycleClosedHere=true;else propagatedCycle=propagatedCycle||cycleTo;continue}
-    candidates.push({leaves,cycles:0,steps,recipe});
-  }
-  if(!candidates.length){
-    if(propagatedCycle&&!cycleClosedHere)return{leaves:new Map(),cycles:1,steps:0,cycleTo:propagatedCycle};
-    return{leaves:new Map([[name,qty]]),cycles:0,steps:0};
-  }
-  candidates.sort((a,b)=>a.leaves.size-b.leaves.size||totalQty(a.leaves)-totalQty(b.leaves)||a.steps-b.steps||String(a.recipe.s).localeCompare(String(b.recipe.s))||JSON.stringify(a.recipe.i).localeCompare(JSON.stringify(b.recipe.i)));
-  return candidates[0];
-}
 function shoppingEntries(name){
   if(shoppingCache.has(name))return shoppingCache.get(name);
   const cp=curatedByName.get(name);let entries=[];
@@ -242,10 +185,13 @@ function buildProjectBody(name){
   const label=fishMode?.checked?'Fishing list':'Shopping list';
   return`<div class="bodyhead">${label} • ${entries.length} unique item${entries.length===1?'':'s'}</div><div class="rows">${rows}</div>`+recipeOptionsHtml(name);
 }
+const projectSearchCache=new Map();
 function projectSearchBlob(name){
+  if(projectSearchCache.has(name))return projectSearchCache.get(name);
   const cp=curatedByName.get(name), rs=displayRecipes(name);const immediate=rs.flatMap(r=>r.i||[]).map(x=>x[0]);const stations=rs.map(r=>r.s||'');
   let enrich='';if(cp)enrich=[cp.group,cp.mode,cp.when,cp.note,...cp.items.flatMap(x=>{const i=items[x[0]]||{};return[i.name,i.source,i.fishSource,fishingRoute(i.name),i.type,i.note]})].join(' ');
-  return searchText([name,...immediate,...stations,enrich].join(' '));
+  const match={metadata:searchText([name,...immediate,...stations,enrich].join(' '))};
+  projectSearchCache.set(name,match);return match;
 }
 function nodeSort(a,b){
   if(view==='projects'){
@@ -262,9 +208,26 @@ function projectCard(n){
   const isFavorite=favorites.has(n.name), favorite=view==='projects'?`<button class="favorite${isFavorite?' active':''}" type="button" data-name="${esc(n.name)}" aria-pressed="${isFavorite?'true':'false'}" aria-label="${isFavorite?'Remove':'Add'} ${esc(n.name)} ${isFavorite?'from':'to'} favorites" title="${isFavorite?'Remove from':'Add to'} favorites">${isFavorite?'★':'☆'}</button>`:'';
   return`<details class="card project" data-name="${esc(n.name)}"><summary class="projectsummary"><div class="projecttop"><div><div class="projecttitle">${esc(n.name)}</div><div class="projectmeta">${fish}${remainders}</div></div><div class="projectactions">${favorite}<span class="chev">›</span></div></div></summary><div class="projectbody" data-loaded="0"><div class="loading">Opening shopping list…</div></div></details>`;
 }
+const searchIndex=D.searchIngredients;
+const indexReady=graphReady&&searchIndex?.v===SEARCH_INDEX_VERSION
+  &&Array.isArray(searchIndex.names)&&searchIndex.names.every(name=>typeof name==='string')
+  &&Array.isArray(searchIndex.rows)&&searchIndex.rows.length===componentNodes.length
+  &&searchIndex.rows.every(row=>Array.isArray(row)&&row.every(id=>Number.isInteger(id)&&id>=0&&id<searchIndex.names.length))
+  &&searchIndex.curated===curatedSearchSignature(curatedProjects,items);
+const indexRow=indexReady?new Map(componentNodes.map((n,i)=>[n.name,i])):null;
+function matchesCatalogQuery(name,q,indexMatches){
+  const match=projectSearchBlob(name);
+  if(match.metadata.includes(q))return true;
+  if(indexMatches)return searchIndex.rows[indexRow.get(name)].some(id=>indexMatches[id]);
+  match.ingredients??=shoppingEntries(name).map(entry=>searchText(entry.name));
+  return match.ingredients.some(ingredient=>ingredient.includes(q));
+}
 function renderCatalog(openNames=new Set()){
   const base=view==='projects'?projectNodes:componentNodes;const q=searchText(search.value.trim());let list=base;
-  if(q)list=list.filter(n=>projectSearchBlob(n.name).includes(q));if(fishMode?.checked)list=list.filter(n=>hasMissingFishAtSnapshot(n.name));list=[...list].sort(nodeSort);
+  if(q){
+    const ids=indexReady?searchIndex.names.map(name=>name.includes(q)):null;
+    list=list.filter(n=>matchesCatalogQuery(n.name,q,ids));
+  }if(fishMode?.checked)list=list.filter(n=>hasMissingFishAtSnapshot(n.name));list=[...list].sort(nodeSort);
   const visible=list.slice(0,shown),label=view==='projects'?'Projects':'All craftable items';
   let html=`<div class="sectionhead"><h2>${label}</h2><span>${list.length} matches</span></div><div class="projectgrid">${visible.map(projectCard).join('')}</div>`;
   if(list.length>visible.length)html+=`<div class="morewrap"><button class="more" id="showMore">Show ${Math.min(PAGE,list.length-visible.length)} more • ${list.length-visible.length} remaining</button></div>`;
