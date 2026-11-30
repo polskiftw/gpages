@@ -126,3 +126,26 @@ test('final timestamp changes only when recipes or the ingredient index change',
   const obsolete=encode({...parsePayload(initial),searchIngredients:{v:1}});
   assert.equal(parsePayload(finalizePayload(current,curated,obsolete)).generatedAt,tiedGraph.generatedAt);
 });
+
+test('missing or incomplete recipe planner shows a reload notice without touching saved lists', () => {
+  const entryPoint=readFileSync(join(__dirname, '..', 'app.js'), 'utf8');
+  for (const planner of [undefined, {SEARCH_INDEX_VERSION:2,makePlanner() {assert.fail('incomplete planner used')}}]) {
+    const classes=new Set();
+    const status={
+      setAttribute: (name,value) => {status[name]=value},
+      classList: {add: (...names) => names.forEach(name => classes.add(name))},
+    };
+    const dataLine={textContent:'Recipe data: loading…'};
+    const originalStorage={progress:'saved',favorites:'saved'};
+    const storage=new Proxy(originalStorage,{get() {assert.fail('storage accessed before planner startup')}});
+    runInNewContext(entryPoint,{
+      window:{TerrariaPlanner:planner},
+      document:{querySelector: selector => selector==='#status'?status:selector==='#dataLine'?dataLine:{}},
+      localStorage:storage,
+    });
+    assert.equal(status.role,'alert');
+    assert.match(status.textContent,/recipe planner did not load.*reload/i);
+    assert.ok(classes.has('warn'));
+    assert.equal(dataLine.textContent,'');
+  }
+});

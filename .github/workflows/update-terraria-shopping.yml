@@ -10,6 +10,9 @@ on:
       - terraria-full-catalog
     paths:
       - 'terraria-shopping/scripts/build_data.py'
+      - 'terraria-shopping/scripts/build_search_index.js'
+      - 'terraria-shopping/recipe-planner.js'
+      - 'terraria-shopping/enrichment-core.js'
       - 'terraria-shopping/scripts/wiki_response.py'
       - 'terraria-shopping/tests/test_wiki_refresh.py'
       - 'terraria-shopping/scripts/repair_recipe_revisions.py'
