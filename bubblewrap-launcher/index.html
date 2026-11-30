@@ -11,7 +11,7 @@
 </head>
 <body>
 <main>
-  <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side · 20261129-usb2</span></div>
+  <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side · 20261130-x11</span></div>
   <h1>Bubblewrap Launcher Generator</h1>
   <p class="subtitle">Click together a sandbox and download a ready-to-edit <code>start-isolated.sh</code>. Choose which host folders it can see, what it can change, and whether it gets network, GPU, CUDA, desktop, audio, USB, or raw HID access.</p>
 
@@ -94,7 +94,7 @@
       </section>
 
       <section class="card" aria-labelledby="gpuTitle">
-        <h2 id="gpuTitle">5. Graphics, CUDA &amp; audio</h2>
+        <h2 id="gpuTitle">5. Graphics, desktop, CUDA &amp; audio</h2>
         <label class="field"><span>GPU hardware</span>
           <select id="gpu">
             <option value="none">No host GPU devices</option>
@@ -109,6 +109,10 @@
         <label class="toggle">
           <input id="wayland" type="checkbox">
           <span><strong>Allow Wayland desktop connection</strong><small>Optional desktop-session socket for GUI apps. Not needed for headless CUDA. Grants access to the graphical session.</small></span>
+        </label>
+        <label class="toggle">
+          <input id="x11" type="checkbox">
+          <span><strong>Allow X11 / XWayland desktop connection</strong><small>For Proton, Wine and other X11 apps, including on Wayland desktops. Detects the local DISPLAY and XAUTHORITY at launch; exposes only the selected socket and authentication file. X11 apps may observe or control other X11 apps; enable only for trusted code.</small></span>
         </label>
         <label class="field"><span>Audio access</span>
           <select id="audio">
@@ -181,6 +185,6 @@
   </div>
   <footer>Based on <a href="https://github.com/containers/bubblewrap">Bubblewrap</a>. Namespace isolation limits access but cannot make malicious host files, drivers, or writable mounts harmless. Review the generated launcher before using it with untrusted code.</footer>
 </main>
-<script type="module" src="./app.mjs?v=20261129-usb2"></script>
+<script type="module" src="./app.mjs?v=20261130-x11"></script>
 </body>
 </html>

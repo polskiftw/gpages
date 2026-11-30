@@ -1,5 +1,5 @@
 // Client-side Bubblewrap launcher generator. No data leaves the browser.
-export const GENERATOR_VERSION = "20261129-usb2";
+export const GENERATOR_VERSION = "20261130-x11";
 export const TOOL_GROUPS = Object.freeze({
   basic: ["ls", "cat", "cp", "mv", "rm", "mkdir", "find", "grep", "sed", "awk", "readlink", "realpath", "tar"],
   development: ["git", "make", "gcc", "g++", "pkg-config", "cmake", "ninja", "clang"],
@@ -20,6 +20,7 @@ const BASE = {
   gpu: "none",
   cudaToolkit: false,
   wayland: false,
+  x11: false,
   audio: "none",
   usb: false,
   hidraw: false,
@@ -106,6 +107,7 @@ export function validateProfile(input) {
   if (p.launchMode === "mcp" && !isHostPath(p.mcpHostDir)) errors.push("MCP server host folder must be an absolute path, ~/path, or $HOME/path.");
   if (!["none", "dri", "nvidia"].includes(p.gpu)) errors.push("Choose a valid GPU mode.");
   if (!["none", "pipewire", "pulse", "both"].includes(p.audio)) errors.push("Choose a valid audio mode.");
+  if (typeof p.x11 !== "boolean") errors.push("X11/XWayland access must be true or false.");
   if (typeof p.usb !== "boolean" || typeof p.hidraw !== "boolean") errors.push("USB and HID access must be true or false.");
   if (typeof p.usbId !== "string" || (p.usbId.trim() && !/^[0-9a-f]{4}:[0-9a-f]{4}$/i.test(p.usbId.trim()))) {
     errors.push("USB device filter must be empty or a vendor:product ID (four hexadecimal digits each, e.g. 0b05:1866).");
@@ -115,12 +117,15 @@ export function validateProfile(input) {
   const deviceAccess = p.usb === true || p.hidraw === true;
   const audioEnabled = p.audio !== "none";
   const inRun = (s) => s === "/run" || s.startsWith("/run/");
+  const x11Paths = ["/tmp/.X11-unix", "/tmp/.bwrap-xauthority"];
+  const inX11 = (s) => x11Paths.some(path => s === path || s.startsWith(path + "/"));
   if (!isTargetPath(p.workdir) || p.workdir === "/") errors.push("Working directory must be an absolute sandbox path.");
   if (!isTargetPath(p.home) || p.home === "/") errors.push("HOME must be an absolute sandbox path.");
   p.workdir = cleanPath(String(p.workdir || ""));
   p.home = cleanPath(String(p.home || ""));
   if (p.workdir === "/proc" || p.workdir === "/dev" || p.home === "/proc" || p.home === "/dev") errors.push("HOME and workdir cannot be /proc or /dev.");
   if (audioEnabled && (inRun(p.home) || inRun(p.workdir))) errors.push("Audio passthrough reserves /run for the private session runtime; choose HOME and workdir outside /run.");
+  if (p.x11 && (inX11(p.home) || inX11(p.workdir))) errors.push("X11/XWayland passthrough reserves /tmp/.X11-unix and /tmp/.bwrap-xauthority; choose another HOME or working directory.");
   if (p.mounts.length > 150) errors.push("Too many mounts (maximum 150).");
 
   const destinations = new Set();
@@ -135,6 +140,7 @@ export function validateProfile(input) {
     if (!isTargetPath(m.target)) errors.push("Mount " + (i + 1) + ": sandbox path must be absolute, without . or .. segments.");
     if (reserved.has(m.target)) errors.push("Mount " + (i + 1) + ": " + m.target + " is reserved for the sandbox runtime.");
     if (audioEnabled && inRun(m.target)) errors.push("Mount " + (i + 1) + ": audio passthrough reserves /run for the private session runtime. Use a different destination.");
+    if (p.x11 && inX11(m.target)) errors.push("Mount " + (i + 1) + ": conflicts with automatic X11/XWayland passthrough. Remove the manual mount.");
     if (deviceAccess && (m.target === "/dev/bus" && p.usb ||
         p.usb && (m.target === "/dev/bus/usb" || m.target.startsWith("/dev/bus/usb/")) ||
         p.hidraw && /^\/dev\/hidraw[0-9]+(?:\/|$)/.test(m.target))) {
@@ -173,6 +179,9 @@ export function validateProfile(input) {
     if (hasControls(e.value)) errors.push("Environment row " + (i + 1) + ": values must be one line.");
     if (envKeys.has(e.name)) errors.push("Environment variable " + e.name + " is duplicated.");
     envKeys.add(e.name);
+    if (p.x11 && ["DISPLAY", "XAUTHORITY"].includes(e.name)) {
+      errors.push("Environment variable " + e.name + " is managed by session passthrough. Remove the custom override.");
+    }
     if (audioEnabled && (e.name === "XDG_RUNTIME_DIR" ||
         (["pipewire", "both"].includes(p.audio) && ["PIPEWIRE_RUNTIME_DIR", "PIPEWIRE_REMOTE"].includes(e.name)) ||
         (["pulse", "both"].includes(p.audio) && e.name === "PULSE_SERVER") ||
@@ -202,6 +211,7 @@ export function validateProfile(input) {
   if (deviceAccess) warnings.push("USB/HID access also exposes read-only sysfs hardware discovery metadata (not limited to the ID filter). Host device permissions still apply; use appropriate host udev permissions, not root. Filtered devices and hidraw nodes are discovered at launch; restart after reconnecting them.");
   if (p.cudaToolkit && p.gpu !== "nvidia") warnings.push("CUDA toolkit access does not itself grant NVIDIA GPU device access.");
   if (p.wayland) warnings.push("Wayland socket access permits interaction with the desktop session, not merely GPU compute.");
+  if (p.x11) warnings.push("X11/XWayland access exposes the selected X server and may allow observing or injecting input, capturing X11 windows, or copying the X authentication cookie. Read-only mounts do not restrict X11 protocol permissions. Enable only for trusted applications.");
   if (audioEnabled) warnings.push("Audio socket access may allow playback, microphone or monitor recording, and control of the host audio session. Read-only socket mounts do not restrict protocol permissions.");
   if (!p.clearenv) warnings.push("Inherited host environment variables may expose credentials and private settings.");
   if (!p.privateIdentity && p.launchMode === "mcp") warnings.push("The MCP bridge will see your host passwd/group/hosts files. Enable private sandbox identity files to make account lookups agree with the sandbox HOME.");
@@ -519,6 +529,35 @@ export function buildLauncher(input) {
       "else",
       "  echo 'Warning: no executable nvcc found under /opt/cuda* or /usr/local/cuda*.' >&2",
       "fi"
+    );
+  }
+  if (p.x11) {
+    lines.push(
+      "# X11/XWayland: select one local filesystem socket and its authentication file.",
+      "# Host values are read before --clearenv; no browser-side credentials or xhost changes.",
+      "if [[ \"@@{DISPLAY:-}\" =~ ^(:|unix:|unix/:)([0-9]+)(\\.[0-9]+)?$ ]]; then",
+      "  sandbox_x11_socket=\"/tmp/.X11-unix/X@@{BASH_REMATCH[2]}\"",
+      "  host_x11_socket=\"$sandbox_x11_socket\"",
+      "  if [[ -S \"$host_x11_socket\" ]]; then",
+      "    bwrap_args+=(--dir /tmp/.X11-unix --ro-bind \"$host_x11_socket\" \"$sandbox_x11_socket\")",
+      "    bwrap_args+=(--setenv DISPLAY \"$DISPLAY\")",
+      "    host_xauthority=\"@@{XAUTHORITY:-$HOME/.Xauthority}\"",
+      "    if [[ \"$host_xauthority\" != /* ]]; then host_xauthority=\"$PWD/$host_xauthority\"; fi",
+      "    if [[ -f \"$host_xauthority\" && -r \"$host_xauthority\" ]]; then",
+      "      bwrap_args+=(--ro-bind \"$host_xauthority\" /tmp/.bwrap-xauthority)",
+      "      bwrap_args+=(--setenv XAUTHORITY /tmp/.bwrap-xauthority)",
+      "    else",
+      "      echo 'Warning: X11 authentication file missing or unreadable; X11 may reject the connection.' >&2",
+      ...(!p.clearenv ? ["      bwrap_args+=(--unsetenv XAUTHORITY)"] : []),
+      "    fi",
+      "  else",
+      "    echo 'Warning: selected local X11 socket not found; X11 unavailable.' >&2",
+      ...(!p.clearenv ? ["    bwrap_args+=(--unsetenv DISPLAY --unsetenv XAUTHORITY)"] : []),
+      "  fi",
+      "else",
+      "  echo 'Warning: DISPLAY is missing or not a supported local X11 display; launch from the desktop session (e.g. DISPLAY=:0).' >&2",
+      ...(!p.clearenv ? ["  bwrap_args+=(--unsetenv DISPLAY --unsetenv XAUTHORITY)"] : []),
+      "fi",
     );
   }
   const nativeAudio = p.audio === "pipewire" || p.audio === "both";

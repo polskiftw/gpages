@@ -166,7 +166,7 @@ test("all profile controls have shared render and input-event bindings", () => {
   const fields = [...block[1].matchAll(/\["([^"]+)", "([^"]+)"\]/g)];
   const ids = fields.map((match) => match[1]);
   assert.equal(ids.length, new Set(ids).size, "Duplicate bound field");
-  for (const required of ["launchMode", "mcpHostDir", "audio", "usb", "hidraw", "usbId"]) {
+  for (const required of ["launchMode", "mcpHostDir", "audio", "x11", "usb", "hidraw", "usbId"]) {
     assert.ok(ids.includes(required), "Missing UI event binding for " + required);
   }
   assert.equal((app.match(/for \(const \[id, key\] of PROFILE_FIELDS\)/g) || []).length, 2,
@@ -806,4 +806,108 @@ test("browser cache keys match the generator revision and stale builds cannot do
   assert.match(html, /id="downloadScript" type="button" disabled/);
   assert.match(html, /id="copyScript" type="button" disabled/);
   assert.ok(buildLauncher(make({usb:true, hidraw:true, usbId:"0b05:1866"})).script.includes("# Generator revision: " + GENERATOR_VERSION));
+});
+
+
+test("X11 is opt-in and older profiles remain unchanged", () => {
+  for (const name of ["empty", "bridge", "developer", "minecraft"]) {
+    const p = makePreset(name);
+    assert.equal(p.x11, false);
+    delete p.x11;
+    assert.equal(validateProfile(p).profile.x11, false);
+    assert.doesNotMatch(buildLauncher(p).script, /host_x11_socket|bwrap-xauthority/);
+  }
+  assert.ok(validateProfile(make({x11: "true"})).errors.length);
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /id="x11" type="checkbox"/);
+});
+
+test("X11 rejects conflicting manual mounts and environment only when enabled", () => {
+  for (const target of ["/tmp/.X11-unix", "/tmp/.X11-unix/X0", "/tmp/.bwrap-xauthority"]) {
+    const mount = {source: "/tmp/example", target, access: "ro"};
+    assert.ok(validateProfile(make({x11: true, mounts: [mount]})).errors.some(e => e.includes("automatic X11")));
+    assert.deepEqual(validateProfile(make({mounts: [mount]})).errors, []);
+  }
+  for (const name of ["DISPLAY", "XAUTHORITY"]) {
+    const env = [{name, value: "custom"}];
+    assert.ok(validateProfile(make({x11: true, env})).errors.some(e => e.includes("managed by session")));
+    assert.deepEqual(validateProfile(make({env})).errors, []);
+  }
+  for (const key of ["home", "workdir"]) {
+    assert.ok(validateProfile(make({x11: true, [key]: "/tmp/.X11-unix"})).errors.some(e => e.includes("reserves")));
+  }
+  assert.ok(validateProfile(make({x11: true})).warnings.some(w => w.includes("injecting input")));
+});
+
+function inspectX11(profile, dir, overrides = {}) {
+  const ctx = runWithBwrapStub(profile, ["/bin/true"], undefined, {
+    HOME: dir, XDG_RUNTIME_DIR: dir, WAYLAND_DISPLAY: "wayland-7", DISPLAY: ":73.0", XAUTHORITY: "", ...overrides
+  });
+  try {
+    // Redirect only host discovery to the fixture, never bind or touch the real X server.
+    const script = readFileSync(ctx.scriptPath, "utf8").replace(
+      'host_x11_socket="$sandbox_x11_socket"',
+      'host_x11_socket="$XDG_RUNTIME_DIR/X11/X' + '$' + '{BASH_REMATCH[2]}"'
+    );
+    syntax(script);
+    writeFileSync(ctx.scriptPath, script);
+    const result = ctx.run();
+    assert.equal(result.status, 0, result.stderr);
+    return {args: readFileSync(ctx.capture, "utf8").trim().split("\n"), stderr: result.stderr};
+  } finally { ctx.clean(); }
+}
+
+test("X11 selects a single local socket and mounts explicit/default authority without sharing host directories", async () => {
+  await withSessionSockets(["X11/X73", "X11/X74", "wayland-7", "pipewire-0", "pulse/native"], dir => {
+    const fallback = path.join(dir, ".Xauthority");
+    const explicit = path.join(dir, "authority with spaces");
+    writeFileSync(fallback, "fixture only");
+    writeFileSync(explicit, "fixture only");
+    for (const display of [":73", ":73.0", "unix:73", "unix/:73.0"]) {
+      for (const auth of ["", explicit]) {
+        const {args, stderr} = inspectX11(make({x11: true, wayland: true, audio: "both"}), dir, {DISPLAY: display, XAUTHORITY: auth});
+        assert.equal(countArg(args, "--ro-bind", dir + "/X11/X73", "/tmp/.X11-unix/X73"), 1);
+        assert.equal(countArg(args, "--setenv", "DISPLAY", display), 1);
+        assert.equal(countArg(args, "--ro-bind", auth || fallback, "/tmp/.bwrap-xauthority"), 1);
+        assert.equal(countArg(args, "--setenv", "XAUTHORITY", "/tmp/.bwrap-xauthority"), 1);
+        assert.equal(countArg(args, "--setenv", "XDG_RUNTIME_DIR"), 1);
+        assert.equal(countArg(args, "--setenv", "WAYLAND_DISPLAY", "wayland-0"), 1);
+        assert.ok(args.includes(dir + "/pipewire-0"));
+        assert.ok(args.includes(dir + "/pulse/native"));
+        assert.ok(!args.includes(dir + "/X11/X74"));
+        assert.equal(countArg(args, "--ro-bind", dir + "/X11"), 0);
+        assert.equal(countArg(args, "--ro-bind", dir), 0);
+        assert.doesNotMatch(stderr, /Warning: X11|Warning: selected local X11/);
+      }
+    }
+    const alone = inspectX11(make({x11: true}), dir);
+    assert.equal(countArg(alone.args, "--setenv", "XDG_RUNTIME_DIR"), 0);
+    assert.equal(countArg(alone.args, "--unshare-net"), 1);
+    assert.equal(countArg(alone.args, "--setenv", "DISPLAY", ":73.0"), 1);
+  });
+});
+
+test("X11 missing display/socket/authentication produces useful warnings without exposing unrelated files", async () => {
+  await withSessionSockets(["X11/X73", "wayland-7"], dir => {
+    const auth = path.join(dir, "explicit-authority");
+    writeFileSync(auth, "fixture only");
+    for (const display of ["", "localhost:10.0", ":99", ":73;echo bad"]) {
+      const {args, stderr} = inspectX11(make({x11: true, wayland: true, clearenv: false}), dir, {DISPLAY: display, XAUTHORITY: auth});
+      assert.match(stderr, /Warning: (DISPLAY|selected local X11 socket)/);
+      assert.equal(countArg(args, "--setenv", "DISPLAY"), 0);
+      assert.equal(countArg(args, "--unsetenv", "DISPLAY"), 1);
+      assert.equal(countArg(args, "--unsetenv", "XAUTHORITY"), 1);
+      assert.ok(!args.includes(auth));
+      assert.ok(!args.includes(dir + "/X11/X73"));
+      assert.equal(countArg(args, "--setenv", "WAYLAND_DISPLAY", "wayland-0"), 1);
+    }
+    for (const clearenv of [true, false]) {
+      const {args, stderr} = inspectX11(make({x11: true, clearenv}), dir, {XAUTHORITY: dir + "/missing"});
+      assert.match(stderr, /X11 authentication file missing or unreadable/);
+      assert.equal(countArg(args, "--setenv", "DISPLAY", ":73.0"), 1);
+      assert.equal(countArg(args, "--setenv", "XAUTHORITY"), 0);
+      assert.equal(countArg(args, "--unsetenv", "XAUTHORITY"), Number(!clearenv));
+      assert.ok(!args.includes("/tmp/.bwrap-xauthority"));
+    }
+  });
 });
