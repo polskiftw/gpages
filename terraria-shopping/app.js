@@ -9,7 +9,16 @@ const generatedFishing=window.TERRARIA_GENERATED_FISHING||{};
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const search=$('#search'), sort=$('#sort'), missingOnly=$('#missingOnly'), fishMode=$('#fishMode'), content=$('#content'), stats=$('#stats'), status=$('#status'), clearSearch=$('#clearSearch');
 const PAGE=80;
-const {makePlanner,searchText,curatedSearchSignature,SEARCH_INDEX_VERSION}=window.TerrariaPlanner;
+const planner=window.TerrariaPlanner;
+if(!planner||!Number.isInteger(planner.SEARCH_INDEX_VERSION)||
+    !['makePlanner','searchText','curatedSearchSignature'].every(name=>typeof planner[name]==='function')){
+  status.setAttribute('role','alert');
+  status.classList.add('status','warn');
+  status.textContent='The recipe planner did not load. Reload this page to try again.';
+  $('#dataLine').textContent='';
+  return;
+}
+const {makePlanner,searchText,curatedSearchSignature,SEARCH_INDEX_VERSION}=planner;
 let view='projects', shown=PAGE;
 
 const recipes=Array.isArray(D.recipes)?D.recipes:[];
