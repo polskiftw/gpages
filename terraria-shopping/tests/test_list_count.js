@@ -124,3 +124,54 @@ test('keyboard Show More focuses the first appended card without moving pointer 
   run(0);
   run(1);
 });
+
+test('sorting keeps loaded shopping lists open in Projects and Components', () => {
+  let cards = [];
+  const nodes = new Map();
+  const node = (dataset = {}) => {
+    const listeners = new Map();
+    return {dataset, value: '', style: {}, classList: {toggle() {}},
+      addEventListener: (type, fn) => listeners.set(type, fn),
+      emit: type => listeners.get(type)()};
+  };
+  const tabs = ['projects', 'components'].map(view => node({view}));
+  const content = node();
+  Object.defineProperty(content, 'innerHTML', {
+    set(html) {
+      cards = [...html.matchAll(/class="card project" data-name="([^"]+)"/g)].map(([, name]) => {
+        const body = {dataset: {loaded: '0'}};
+        return {dataset: {name}, open: false, body, querySelector: () => body};
+      });
+    },
+  });
+  nodes.set('#content', content);
+  const document = {
+    querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, node());
+      return nodes.get(selector);
+    },
+    querySelectorAll(selector) {
+      if (selector === '.segments button') return tabs;
+      if (selector === 'details.project') return cards;
+      if (selector === 'details.project[open]') return cards.filter(card => card.open);
+      return [];
+    },
+  };
+  const data = {nodes: [['Zulu', 2, 1], ['Alpha', 1, 1]], recipes: [
+    {r: 'Zulu', s: 'By hand', i: [['Ore', 1], ['Wood', 1]]},
+    {r: 'Alpha', s: 'By hand', i: [['Ore', 1]]},
+  ]};
+  runInNewContext(app, {window: {TERRARIA_RECIPE_DATA: data}, document,
+    localStorage: {getItem: () => null}, scrollTo() {}});
+  const sort = document.querySelector('#sort');
+  for (const tab of tabs) {
+    sort.value = 'items';
+    tab.emit('click');
+    assert.deepEqual(cards.map(card => card.dataset.name), ['Zulu', 'Alpha']);
+    cards[0].open = true;
+    sort.value = 'name';
+    sort.emit('change');
+    assert.deepEqual(cards.map(card => [card.dataset.name, card.open]), [['Alpha', false], ['Zulu', true]]);
+    assert.equal(cards[1].body.dataset.loaded, '1');
+  }
+});
