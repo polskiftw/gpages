@@ -288,7 +288,27 @@ content.addEventListener('click',e=>{
   button.setAttribute('aria-label',`${active?'Remove':'Add'} ${name} ${active?'from':'to'} favorites`);
   button.title=`${active?'Remove from':'Add to'} favorites`;
 });
-content.addEventListener('change',e=>{if(e.target.matches('.check'))setAcquired(e.target.dataset.key,e.target.checked)});
+content.addEventListener('change',e=>{
+  const input=e.target;
+  if(!input.matches('.check'))return;
+  const key=input.dataset.key;
+  let origin;
+  if(document.activeElement===input){
+    const project=input.closest('details.project');
+    const keys=[...(project||content).querySelectorAll('input.check')].map(box=>box.dataset.key);
+    const index=keys.indexOf(key);
+    origin={project:project?.dataset.name, keys:[key,...keys.slice(index+1),...keys.slice(0,index).reverse()]};
+  }
+  setAcquired(key,input.checked);
+  if(!origin)return;
+  // The same ingredient can also be present in other open cards.
+  const scope=origin.project===undefined?content:
+    [...content.querySelectorAll('details.project[open]')].find(card=>card.dataset.name===origin.project);
+  const controls=new Map([...(scope?.querySelectorAll('input.check')||[])].map(box=>[box.dataset.key,box]));
+  const target=controls.get(origin.keys.find(candidate=>controls.has(candidate)))||
+    (scope!==content&&scope?.querySelector('summary'))||$('.segments button.active');
+  target?.focus();
+});
 $$('.segments button').forEach(b=>b.addEventListener('click',()=>{view=b.dataset.view;shown=PAGE;render();scrollTo({top:0,behavior:'smooth'})}));
 search.addEventListener('input',()=>{shown=PAGE;render()});sort.addEventListener('change',()=>render());missingOnly.addEventListener('change',()=>render(new Set($$('details.project[open]').map(el=>el.dataset.name))));
 fishMode?.addEventListener('change',()=>{
