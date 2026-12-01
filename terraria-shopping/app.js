@@ -310,7 +310,10 @@ content.addEventListener('change',e=>{
   target?.focus();
 });
 $$('.segments button').forEach(b=>b.addEventListener('click',()=>{view=b.dataset.view;shown=PAGE;render();scrollTo({top:0,behavior:'smooth'})}));
-search.addEventListener('input',()=>{shown=PAGE;render()});sort.addEventListener('change',()=>render());missingOnly.addEventListener('change',()=>render(new Set($$('details.project[open]').map(el=>el.dataset.name))));
+search.addEventListener('input',()=>{shown=PAGE;render()});
+const renderKeepingOpenProjects=()=>render(new Set($$('details.project[open]').map(el=>el.dataset.name)));
+sort.addEventListener('change',renderKeepingOpenProjects);
+missingOnly.addEventListener('change',renderKeepingOpenProjects);
 fishMode?.addEventListener('change',()=>{
   try{localStorage.setItem('terraria-shopping-fish-mode-v1',fishMode.checked?'1':'0')}catch(_){}
   // A new snapshot should include saved checks from other tabs.
