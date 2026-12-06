@@ -14,7 +14,7 @@ const favorites = 'terraria-shopping-favorites-v1';
 const fishMode = 'terraria-shopping-fish-mode-v1';
 const legacy = JSON.stringify({compass: true});
 
-function start(storage) {
+function start(storage, projectNames = []) {
   // Run the real entry point and event listeners with a minimal DOM.
   const nodes = new Map();
   const document = {
@@ -37,8 +37,9 @@ function start(storage) {
   };
   const window = {
     TERRARIA_RECIPE_DATA: {
-      nodes: [['Test Project', 2, 1]],
-      recipes: [{r: 'Test Project', s: 'Work Bench', i: [['Radar', 1], ['Demon Conch', 1]]}],
+      nodes: [['Test Project', 2, 1], ...projectNames.map(name => [name, 1, 1])],
+      recipes: [{r: 'Test Project', s: 'Work Bench', i: [['Radar', 1], ['Demon Conch', 1]]},
+        ...projectNames.map(r => ({r, s: 'Work Bench', i: [['Pumpkin', 4]]}))],
     },
     TERRARIA_ENRICHMENT: {items: {
       radar: {name: 'Radar', type: 'Loot', fish: true},
@@ -184,4 +185,35 @@ test('enabling Fish Mode honors an explicit reset and falls back on invalid save
   b.setFishMode(true);
   assert.match(b.projectHTML(), /1\/2 FISHABLE/);
   assert.equal(storage.get(v2), '{invalid');
+});
+
+
+test('Wiki Jack O’ Lantern title changes retain favorites across old and new data', () => {
+  const oldNames = ["Hanging Jack 'O Lantern", "Jack 'O Lantern"];
+  const newNames = ["Hanging Jack O' Lantern", "Jack O' Lantern"];
+  const initial = JSON.stringify([...oldNames, 'Unrelated Project']);
+  const checks = '{"gen:Pumpkin":true}';
+  const storage = new Map([[favorites, initial], [v2, checks]]);
+  const oldPage = start(storage, oldNames), newPage = start(storage, newNames);
+  for (const page of [oldPage, newPage]) {
+    assert.equal((page.projectHTML().match(/aria-pressed="true"/g) || []).length, 2);
+    assert.ok(page.projectHTML().indexOf('Hanging Jack') < page.projectHTML().indexOf('Test Project'));
+  }
+  assert.equal(storage.get(favorites), initial, 'loading must not write favorites');
+  newPage.clickStar(newNames[0], true);
+  assert.deepEqual(JSON.parse(storage.get(favorites)), [oldNames[1], 'Unrelated Project']);
+  oldPage.clickStar(oldNames[1], true);
+  assert.deepEqual(JSON.parse(storage.get(favorites)), ['Unrelated Project']);
+  newPage.clickStar(newNames[0]);
+  assert.deepEqual(JSON.parse(storage.get(favorites)), ['Unrelated Project', oldNames[0]]);
+  assert.equal(storage.get(v2), checks);
+  assert.match(start(storage, newNames).projectHTML(), /Hanging Jack O&#039; Lantern/);
+});
+
+test('a saved set with both Wiki spellings has one removable favorite', () => {
+  const storage = new Map([[favorites, JSON.stringify(["Jack 'O Lantern", "Jack O' Lantern", 'Other'])]]);
+  const page = start(storage, ["Jack O' Lantern"]);
+  assert.match(page.projectHTML(), /aria-pressed="true"/);
+  page.clickStar("Jack O' Lantern", true);
+  assert.deepEqual(JSON.parse(storage.get(favorites)), ['Other']);
 });
