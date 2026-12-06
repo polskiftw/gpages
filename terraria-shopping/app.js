@@ -36,6 +36,12 @@ const componentNodes=graphReady?[...nodeMap.values()]:fallbackNodes;
 const shoppingCache=new Map();
 
 const progressKey='terraria-shopping-progress-v2', favoritesKey='terraria-shopping-favorites-v1';
+// Keep existing favorite IDs when the Wiki moves the apostrophe in these two titles.
+const favoriteNameAliases=new Map([
+  ["Hanging Jack O' Lantern", "Hanging Jack 'O Lantern"],
+  ["Jack O' Lantern", "Jack 'O Lantern"],
+]);
+const favoriteId=name=>favoriteNameAliases.get(name)??name;
 function readAcquired(){
   try{
     const saved=JSON.parse(localStorage.getItem(progressKey)||'null');
@@ -44,7 +50,7 @@ function readAcquired(){
   return null;
 }
 function readFavorites(){
-  try{const saved=JSON.parse(localStorage.getItem(favoritesKey)||'null');if(Array.isArray(saved))return new Set(saved.map(String))}catch(_){}
+  try{const saved=JSON.parse(localStorage.getItem(favoritesKey)||'null');if(Array.isArray(saved))return new Set(saved.map(name=>favoriteId(String(name))))}catch(_){}
   return null;
 }
 let acquired=readAcquired();
@@ -204,7 +210,7 @@ function projectSearchBlob(name){
 }
 function nodeSort(a,b){
   if(view==='projects'){
-    const af=favoriteSortSnapshot.has(a.name)?1:0,bf=favoriteSortSnapshot.has(b.name)?1:0;
+    const af=favoriteSortSnapshot.has(favoriteId(a.name))?1:0,bf=favoriteSortSnapshot.has(favoriteId(b.name))?1:0;
     if(af!==bf)return bf-af;
   }
   if(sort.value==='name')return a.name.localeCompare(b.name);
@@ -214,7 +220,7 @@ function projectCard(n){
   const s=shoppingSummary(n.name);
   const fish=s.fishable?`<span class="pill fish">${s.fishableObtained}/${s.fishable} FISHABLE</span>`:'<span class="pill hard">LANDLOCKED</span>';
   const remainders=fishMode?.checked?'':`<span class="pill ${s.remainderObtained===s.remainders&&s.remainders?'pre':''}">${s.remainderObtained}/${s.remainders} REMAINDERS</span>`;
-  const isFavorite=favorites.has(n.name), favorite=view==='projects'?`<button class="favorite${isFavorite?' active':''}" type="button" data-name="${esc(n.name)}" aria-pressed="${isFavorite?'true':'false'}" aria-label="${isFavorite?'Remove':'Add'} ${esc(n.name)} ${isFavorite?'from':'to'} favorites" title="${isFavorite?'Remove from':'Add to'} favorites">${isFavorite?'★':'☆'}</button>`:'';
+  const isFavorite=favorites.has(favoriteId(n.name)), favorite=view==='projects'?`<button class="favorite${isFavorite?' active':''}" type="button" data-name="${esc(n.name)}" aria-pressed="${isFavorite?'true':'false'}" aria-label="${isFavorite?'Remove':'Add'} ${esc(n.name)} ${isFavorite?'from':'to'} favorites" title="${isFavorite?'Remove from':'Add to'} favorites">${isFavorite?'★':'☆'}</button>`:'';
   return`<details class="card project" data-name="${esc(n.name)}"><summary class="projectsummary"><div class="projecttop"><div><div class="projecttitle">${esc(n.name)}</div><div class="projectmeta">${fish}${remainders}</div></div><div class="projectactions">${favorite}<span class="chev">›</span></div></div></summary><div class="projectbody" data-loaded="0"><div class="loading">Opening shopping list…</div></div></details>`;
 }
 const searchIndex=D.searchIngredients;
@@ -279,9 +285,10 @@ content.addEventListener('click',e=>{
   // Use the clicked star's intent even when the saved set changed in another tab.
   const remove=button.getAttribute('aria-pressed')==='true';
   favorites=readFavorites()??favorites;
-  if(remove)favorites.delete(name);else favorites.add(name);
+  const id=favoriteId(name);
+  if(remove)favorites.delete(id);else favorites.add(id);
   try{saveFavorites()}catch(_){}
-  const active=favorites.has(name);
+  const active=favorites.has(id);
   button.classList.toggle('active',active);
   button.textContent=active?'★':'☆';
   button.setAttribute('aria-pressed',active?'true':'false');
