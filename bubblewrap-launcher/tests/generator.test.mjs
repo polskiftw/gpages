@@ -166,7 +166,7 @@ test("all profile controls have shared render and input-event bindings", () => {
   const fields = [...block[1].matchAll(/\["([^"]+)", "([^"]+)"\]/g)];
   const ids = fields.map((match) => match[1]);
   assert.equal(ids.length, new Set(ids).size, "Duplicate bound field");
-  for (const required of ["launchMode", "mcpHostDir", "audio", "x11", "usb", "hidraw", "usbId"]) {
+  for (const required of ["launchMode", "mcpHostDir", "dotnetSdk", "audio", "x11", "usb", "hidraw", "usbId"]) {
     assert.ok(ids.includes(required), "Missing UI event binding for " + required);
   }
   assert.equal((app.match(/for \(const \[id, key\] of PROFILE_FIELDS\)/g) || []).length, 2,
@@ -910,4 +910,83 @@ test("X11 missing display/socket/authentication produces useful warnings without
       assert.ok(!args.includes("/tmp/.bwrap-xauthority"));
     }
   });
+});
+
+
+test("Gentoo .NET 10 SDK is opt-in, including legacy profiles", () => {
+  for (const preset of ["empty", "bridge", "developer", "minecraft"]) {
+    const p = makePreset(preset);
+    assert.equal(p.dotnetSdk, false);
+    const before = buildLauncher(p).script;
+    delete p.dotnetSdk;
+    assert.equal(validateProfile(p).profile.dotnetSdk, false);
+    assert.equal(buildLauncher(p).script, before);
+    assert.doesNotMatch(before, /dotnet-sdk-bin-10\.0|DOTNET_ROOT/);
+  }
+  assert.ok(validateProfile(make({dotnetSdk: "true"})).errors.length);
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /id="dotnetSdk" type="checkbox"/);
+});
+
+test(".NET SDK has a narrow read-only mount and composes with CUDA and both runtime modes", () => {
+  for (const runtime of ["full", "selected"]) {
+    for (const cudaToolkit of [false, true]) {
+      const {script} = buildLauncher(make({dotnetSdk: true, runtime, cudaToolkit}));
+      syntax(script);
+      assert.match(script, /dotnet_root='\/opt\/dotnet-sdk-bin-10\.0'/);
+      assert.match(script, /--ro-bind "\$dotnet_root" "\$dotnet_root"/);
+      assert.doesNotMatch(script, /--(?:ro-)?bind \/opt \/opt/);
+      assert.equal((script.match(/--dir '\/opt'/g) || []).length, 1);
+      assert.match(script, /--setenv DOTNET_ROOT "\$dotnet_root" --setenv DOTNET_ROOT_X64 "\$dotnet_root"/);
+      assert.match(script, /sandbox_path="\$dotnet_root:\$sandbox_path"/);
+      assert.equal((script.match(/--setenv PATH /g) || []).length, 1);
+      assert.ok(script.indexOf('sandbox_path="$dotnet_root:$sandbox_path"') < script.indexOf('--setenv PATH'));
+      if (cudaToolkit) assert.ok(script.indexOf('sandbox_path="$cuda_root/bin:$sandbox_path"') < script.indexOf('sandbox_path="$dotnet_root:$sandbox_path"'));
+    }
+  }
+});
+
+test("automatic .NET SDK rejects conflicting mounts, paths, and environment overrides", () => {
+  const sdk = "/opt/dotnet-sdk-bin-10.0";
+  for (const target of ["/opt", sdk, sdk + "/sdk"]) {
+    const mounts = [{source: "/tmp/example", target, access: "ro"}];
+    assert.ok(validateProfile(make({dotnetSdk: true, mounts})).errors.some(e => e.includes("automatic .NET SDK")));
+    assert.deepEqual(validateProfile(make({mounts})).errors, []);
+  }
+  for (const name of ["PATH", "DOTNET_ROOT", "DOTNET_ROOT_X64"]) {
+    const env = [{name, value: "/tmp/example"}];
+    assert.ok(validateProfile(make({dotnetSdk: true, env})).errors.some(e => e.includes("automatic .NET SDK")));
+    assert.deepEqual(validateProfile(make({env})).errors, []);
+  }
+  for (const key of ["home", "workdir"]) {
+    assert.ok(validateProfile(make({dotnetSdk: true, [key]: sdk + "/sdk"})).errors.length);
+  }
+  assert.deepEqual(validateProfile(make({dotnetSdk: true, mounts: [{source: "/tmp/example", target: "/game", access: "rw"}]})).errors, []);
+});
+
+test(".NET SDK launcher fails clearly when absent and passes actual read-only mount and environment arguments when present", () => {
+  const ctx = runWithBwrapStub(make({dotnetSdk: true}), ["dotnet", "--version"]);
+  try {
+    // Substitute only the fixed installation path with a temporary SDK fixture.
+    // The production path and mount syntax are independently asserted above.
+    const sdk = path.join(ctx.dir, "dotnet-sdk-bin-10.0");
+    const script = readFileSync(ctx.scriptPath, "utf8").replaceAll("/opt/dotnet-sdk-bin-10.0", sdk);
+    writeFileSync(ctx.scriptPath, script);
+    const missing = ctx.run();
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /Gentoo \.NET 10 SDK not found/);
+    assert.equal(existsSync(ctx.capture), false);
+    mkdirSync(sdk);
+    writeFileSync(path.join(sdk, "dotnet"), "#!/bin/sh\nexit 0\n", {mode: 0o755});
+    const run = ctx.run();
+    assert.equal(run.status, 0, run.stderr);
+    const args = readFileSync(ctx.capture, "utf8").trim().split("\n");
+    assert.ok(args.some((x, i) => x === "--ro-bind" && args[i+1] === sdk && args[i+2] === sdk));
+    assert.ok(!args.some((x, i) => x === "--bind" && args[i+1] === sdk));
+    for (const name of ["DOTNET_ROOT", "DOTNET_ROOT_X64"]) {
+      assert.ok(args.some((x, i) => x === "--setenv" && args[i+1] === name && args[i+2] === sdk));
+    }
+    assert.ok(args.some((x, i) => x === "--setenv" && args[i+1] === "PATH" && args[i+2].startsWith(sdk + ":")));
+    assert.deepEqual(args.slice(-3), ["--", "dotnet", "--version"]);
+  } finally { ctx.clean(); }
 });

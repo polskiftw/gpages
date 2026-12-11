@@ -1,7 +1,7 @@
-import * as generator from "./generator.mjs?v=20261130-x11";
+import * as generator from "./generator.mjs?v=20261210-dotnet";
 
 // An old cached generator must not silently omit permissions selected in the UI.
-const EXPECTED_GENERATOR_VERSION = "20261130-x11";
+const EXPECTED_GENERATOR_VERSION = "20261210-dotnet";
 if (generator.GENERATOR_VERSION !== EXPECTED_GENERATOR_VERSION) {
   document.getElementById("validBadge").textContent = "Version mismatch";
   document.getElementById("scriptOutput").value = "# The launcher generator is out of date. Hard-refresh the page (Ctrl+Shift+R) and try again.";
@@ -17,7 +17,7 @@ const PROFILE_FIELDS = [
   ["profileName", "name"], ["shell", "shell"], ["workdir", "workdir"],
   ["home", "home"], ["runtime", "runtime"], ["gpu", "gpu"], ["extraTools", "extraTools"],
   ["launchMode", "launchMode"], ["mcpHostDir", "mcpHostDir"],
-  ["network", "network"], ["cudaToolkit", "cudaToolkit"], ["wayland", "wayland"], ["x11", "x11"], ["audio", "audio"],
+  ["network", "network"], ["dotnetSdk", "dotnetSdk"], ["cudaToolkit", "cudaToolkit"], ["wayland", "wayland"], ["x11", "x11"], ["audio", "audio"],
   ["usb", "usb"], ["hidraw", "hidraw"], ["usbId", "usbId"],
   ["pid", "pid"], ["ipc", "ipc"], ["uts", "uts"], ["clearenv", "clearenv"],
   ["privateIdentity", "privateIdentity"]
@@ -259,6 +259,7 @@ function update() {
   $("summary").textContent = [
     profile.mounts.length + " mounts",
     profile.network ? "host network" : "network isolated",
+    checked.dotnetSdk ? ".NET 10 SDK" : ".NET SDK off",
     (profile.gpu === "nvidia" ? "NVIDIA + DRI" : profile.gpu === "dri" ? "DRI only" : "no GPU"),
     [checked.wayland ? "Wayland" : "", checked.x11 ? "X11/XWayland" : ""].filter(Boolean).join(" + ") || "desktop off",
     ({none: "audio off", pipewire: "PipeWire audio", pulse: "PulseAudio-compatible audio", both: "PipeWire + PulseAudio audio"})[checked.audio] || "invalid audio mode",
