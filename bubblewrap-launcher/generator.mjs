@@ -1,5 +1,5 @@
 // Client-side Bubblewrap launcher generator. No data leaves the browser.
-export const GENERATOR_VERSION = "20261130-x11";
+export const GENERATOR_VERSION = "20261210-dotnet";
 export const TOOL_GROUPS = Object.freeze({
   basic: ["ls", "cat", "cp", "mv", "rm", "mkdir", "find", "grep", "sed", "awk", "readlink", "realpath", "tar"],
   development: ["git", "make", "gcc", "g++", "pkg-config", "cmake", "ninja", "clang"],
@@ -19,6 +19,7 @@ const BASE = {
   home: "/home/sandbox",
   gpu: "none",
   cudaToolkit: false,
+  dotnetSdk: false,
   wayland: false,
   x11: false,
   audio: "none",
@@ -107,6 +108,7 @@ export function validateProfile(input) {
   if (p.launchMode === "mcp" && !isHostPath(p.mcpHostDir)) errors.push("MCP server host folder must be an absolute path, ~/path, or $HOME/path.");
   if (!["none", "dri", "nvidia"].includes(p.gpu)) errors.push("Choose a valid GPU mode.");
   if (!["none", "pipewire", "pulse", "both"].includes(p.audio)) errors.push("Choose a valid audio mode.");
+  if (typeof p.dotnetSdk !== "boolean") errors.push(".NET SDK access must be true or false.");
   if (typeof p.x11 !== "boolean") errors.push("X11/XWayland access must be true or false.");
   if (typeof p.usb !== "boolean" || typeof p.hidraw !== "boolean") errors.push("USB and HID access must be true or false.");
   if (typeof p.usbId !== "string" || (p.usbId.trim() && !/^[0-9a-f]{4}:[0-9a-f]{4}$/i.test(p.usbId.trim()))) {
@@ -117,6 +119,8 @@ export function validateProfile(input) {
   const deviceAccess = p.usb === true || p.hidraw === true;
   const audioEnabled = p.audio !== "none";
   const inRun = (s) => s === "/run" || s.startsWith("/run/");
+  const dotnetPath = "/opt/dotnet-sdk-bin-10.0";
+  const inDotnet = (s) => s === dotnetPath || s.startsWith(dotnetPath + "/");
   const x11Paths = ["/tmp/.X11-unix", "/tmp/.bwrap-xauthority"];
   const inX11 = (s) => x11Paths.some(path => s === path || s.startsWith(path + "/"));
   if (!isTargetPath(p.workdir) || p.workdir === "/") errors.push("Working directory must be an absolute sandbox path.");
@@ -126,6 +130,7 @@ export function validateProfile(input) {
   if (p.workdir === "/proc" || p.workdir === "/dev" || p.home === "/proc" || p.home === "/dev") errors.push("HOME and workdir cannot be /proc or /dev.");
   if (audioEnabled && (inRun(p.home) || inRun(p.workdir))) errors.push("Audio passthrough reserves /run for the private session runtime; choose HOME and workdir outside /run.");
   if (p.x11 && (inX11(p.home) || inX11(p.workdir))) errors.push("X11/XWayland passthrough reserves /tmp/.X11-unix and /tmp/.bwrap-xauthority; choose another HOME or working directory.");
+  if (p.dotnetSdk && (inDotnet(p.home) || inDotnet(p.workdir))) errors.push("Automatic .NET SDK access reserves " + dotnetPath + "; choose HOME and workdir elsewhere.");
   if (p.mounts.length > 150) errors.push("Too many mounts (maximum 150).");
 
   const destinations = new Set();
@@ -146,6 +151,7 @@ export function validateProfile(input) {
         p.hidraw && /^\/dev\/hidraw[0-9]+(?:\/|$)/.test(m.target))) {
       errors.push("Mount " + (i + 1) + ": conflicts with automatic USB/HID device access. Remove the manual device mount.");
     }
+    if (p.dotnetSdk && (inDotnet(m.target) || dotnetPath.startsWith(m.target + "/"))) errors.push("Mount " + (i + 1) + ": conflicts with automatic .NET SDK access. Remove the overlapping manual mount.");
     if (destinations.has(m.target)) errors.push("Mount " + (i + 1) + ": duplicate sandbox destination " + m.target + ".");
     if (p.launchMode === "mcp" && (m.target === "/opt" || m.target === "/opt/mcp")) errors.push("Mount " + (i + 1) + ": /opt/mcp is reserved for the automatically mounted MCP server.");
     destinations.add(m.target);
@@ -188,6 +194,7 @@ export function validateProfile(input) {
         (p.wayland && ["WAYLAND_DISPLAY", "XDG_SESSION_TYPE"].includes(e.name)))) {
       errors.push("Environment variable " + e.name + " is managed by session passthrough. Remove the custom override.");
     }
+    if (p.dotnetSdk && ["DOTNET_ROOT", "DOTNET_ROOT_X64", "PATH"].includes(e.name)) errors.push("Environment variable " + e.name + " is managed by automatic .NET SDK access. Remove the custom override.");
     if (["HOME", "PATH", "PWD"].includes(e.name)) warnings.push("Overriding " + e.name + " can break shell setup.");
     return e;
   });
@@ -209,6 +216,7 @@ export function validateProfile(input) {
   if (p.usb === true) warnings.push(p.usbId ? "USB access exposes raw USB device nodes matching " + p.usbId + "; device commands can change hardware state." : "USB access exposes the entire host USB bus, potentially including keyboards, storage, and security devices.");
   if (p.hidraw === true) warnings.push(p.usbId ? "Raw HID access exposes HID interfaces of USB devices matching " + p.usbId + "; reports can read or change hardware state." : "Raw HID access exposes every detected host hidraw device, potentially including keyboards and other sensitive input devices.");
   if (deviceAccess) warnings.push("USB/HID access also exposes read-only sysfs hardware discovery metadata (not limited to the ID filter). Host device permissions still apply; use appropriate host udev permissions, not root. Filtered devices and hidraw nodes are discovered at launch; restart after reconnecting them.");
+  if (p.dotnetSdk && p.runtime === "selected") warnings.push(".NET SDK access exposes the SDK executables and tools; full system runtime mode is recommended for build dependencies.");
   if (p.cudaToolkit && p.gpu !== "nvidia") warnings.push("CUDA toolkit access does not itself grant NVIDIA GPU device access.");
   if (p.wayland) warnings.push("Wayland socket access permits interaction with the desktop session, not merely GPU compute.");
   if (p.x11) warnings.push("X11/XWayland access exposes the selected X server and may allow observing or injecting input, capturing X11 windows, or copying the X authentication cookie. Read-only mounts do not restrict X11 protocol permissions. Enable only for trusted applications.");
@@ -374,7 +382,7 @@ export function buildLauncher(input) {
     "",
     "# Prepare each sandbox directory once, before applying user mounts."
   );
-  for (const dir of new Set(["/workspace", ...(p.launchMode === "mcp" || p.cudaToolkit ? ["/opt"] : []), ...(p.home.startsWith("/home/") || p.home === "/home" ? ["/home"] : []), p.home, p.workdir])) {
+  for (const dir of new Set(["/workspace", ...(p.launchMode === "mcp" || p.cudaToolkit || p.dotnetSdk ? ["/opt"] : []), ...(p.home.startsWith("/home/") || p.home === "/home" ? ["/home"] : []), p.home, p.workdir])) {
     lines.push("bwrap_args+=(--dir " + shellQuote(dir) + ")");
   }
   lines.push(
@@ -531,6 +539,17 @@ export function buildLauncher(input) {
       "fi"
     );
   }
+  if (p.dotnetSdk) {
+    lines.push(
+      "# Expose only the Gentoo .NET 10 SDK, never the whole host /opt.",
+      "dotnet_root='/opt/dotnet-sdk-bin-10.0'",
+      "if [[ ! -d \"$dotnet_root\" || ! -x \"$dotnet_root/dotnet\" ]]; then",
+      "  echo 'Error: Gentoo .NET 10 SDK not found at /opt/dotnet-sdk-bin-10.0; install dev-dotnet/dotnet-sdk-bin:10.0 or disable .NET SDK access.' >&2",
+      "  exit 1",
+      "fi",
+      "bwrap_args+=(--ro-bind \"$dotnet_root\" \"$dotnet_root\")"
+    );
+  }
   if (p.x11) {
     lines.push(
       "# X11/XWayland: select one local filesystem socket and its authentication file.",
@@ -652,6 +671,12 @@ export function buildLauncher(input) {
       "  done",
       "  [[ -z \"$cuda_libs\" ]] || bwrap_args+=(--setenv LD_LIBRARY_PATH \"$cuda_libs\")",
       "fi"
+    );
+  }
+  if (p.dotnetSdk) {
+    lines.push(
+      "sandbox_path=\"$dotnet_root:$sandbox_path\"",
+      "bwrap_args+=(--setenv DOTNET_ROOT \"$dotnet_root\" --setenv DOTNET_ROOT_X64 \"$dotnet_root\")"
     );
   }
   lines.push("bwrap_args+=(--setenv PATH \"$sandbox_path\")");

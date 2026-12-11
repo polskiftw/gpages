@@ -11,7 +11,7 @@
 </head>
 <body>
 <main>
-  <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side · 20261130-x11</span></div>
+  <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side · 20261210-dotnet</span></div>
   <h1>Bubblewrap Launcher Generator</h1>
   <p class="subtitle">Click together a sandbox and download a ready-to-edit <code>start-isolated.sh</code>. Choose which host folders it can see, what it can change, and whether it gets network, GPU, CUDA, desktop, audio, USB, or raw HID access.</p>
 
@@ -85,6 +85,10 @@
           </select>
         </div>
         <p id="runtimeHint" class="hint"></p>
+        <label class="toggle">
+          <input id="dotnetSdk" type="checkbox">
+          <span><strong>Expose Gentoo .NET 10 SDK / C# tools</strong><small>Read-only access to <code>/opt/dotnet-sdk-bin-10.0</code>, with PATH and DOTNET_ROOT configured automatically. Full system toolset recommended; requires the host SDK to be installed.</small></span>
+        </label>
         <div id="toolsPanel" class="tools-panel" hidden>
           <div class="section-head"><h3>Available commands</h3><button id="clearTools" class="secondary tiny" type="button">Clear optional tools</button></div>
           <p class="hint">Bash, sh, and env are always present. Selected commands are individually mounted into <code>/usr/bin</code>. Libraries and support files remain accessible, so this is <strong>not</strong> a hardened executable whitelist.</p>
@@ -185,6 +189,6 @@
   </div>
   <footer>Based on <a href="https://github.com/containers/bubblewrap">Bubblewrap</a>. Namespace isolation limits access but cannot make malicious host files, drivers, or writable mounts harmless. Review the generated launcher before using it with untrusted code.</footer>
 </main>
-<script type="module" src="./app.mjs?v=20261130-x11"></script>
+<script type="module" src="./app.mjs?v=20261210-dotnet"></script>
 </body>
 </html>
