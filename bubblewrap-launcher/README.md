@@ -13,7 +13,7 @@ A standalone, browser-only editor for generating Linux Bubblewrap launch scripts
    ./start-isolated.sh
    ```
    Or pass a command: `./start-isolated.sh /bin/bash -lc 'echo hello'`.
-5. Export/import a JSON profile for repeat use. The browser cannot enumerate real Linux folders, so it does not provide a native folder picker with absolute host paths. When MCP bridge mode is selected, no-argument execution starts the server; use `--shell` to open a terminal.
+5. For an existing launcher, click **Import launcher (.sh)** at the top and select the generated shell file. New launchers embed a versioned, percent-encoded JSON profile in a comment for exact settings restoration. Older gpages launchers are parsed as text; inactive choices not recorded in the script cannot be recovered. If the script differs from the current generated output, the editor warns and asks before replacing the current settings. Custom Bash commands or unsupported options are not preserved; keep your original and review the regenerated preview. Files are never executed or uploaded. Arbitrary hand-written scripts are not supported. JSON export/import remains available for repeat use. The browser cannot enumerate real Linux folders, so it does not provide a native folder picker with absolute host paths. When MCP bridge mode is selected, no-argument execution starts the server; use `--shell` to open a terminal.
 
 **Requirements:** Linux with Bubblewrap (`bwrap`), Bash on the host, user namespaces / appropriate Bubblewrap setup, and any selected applications installed on the host. This is a launcher generator, not an installer or an MCP-server/tunnel configuration tool.
 

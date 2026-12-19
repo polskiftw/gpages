@@ -1,14 +1,14 @@
-import * as generator from "./generator.mjs?v=20261210-dotnet";
+import * as generator from "./generator.mjs?v=20261219-import";
 
 // An old cached generator must not silently omit permissions selected in the UI.
-const EXPECTED_GENERATOR_VERSION = "20261210-dotnet";
+const EXPECTED_GENERATOR_VERSION = "20261219-import";
 if (generator.GENERATOR_VERSION !== EXPECTED_GENERATOR_VERSION) {
   document.getElementById("validBadge").textContent = "Version mismatch";
   document.getElementById("scriptOutput").value = "# The launcher generator is out of date. Hard-refresh the page (Ctrl+Shift+R) and try again.";
   document.getElementById("feedback").textContent = "The browser loaded mismatched launcher files. Downloading is disabled until the versions agree.";
   throw new Error("Bubblewrap generator version mismatch");
 }
-const {TOOL_GROUPS, makePreset, validateProfile, buildLauncher} = generator;
+const {TOOL_GROUPS, makePreset, validateProfile, buildLauncher, importLauncher} = generator;
 
 const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = "gpages-bubblewrap-profile-v1";
@@ -383,6 +383,37 @@ $("profileFile").addEventListener("change", async (event) => {
     notify("JSON profile loaded.");
   } catch (error) {
     notify("Could not import profile: " + error.message);
+  }
+});
+
+
+$("importLauncher").addEventListener("click", () => $("launcherFile").click());
+$("launcherFile").addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  const message = $("launcherImportMessage");
+  if (file.size > 1048576) {
+    message.textContent = "Launcher is too large (1 MiB maximum).";
+    return;
+  }
+  try {
+    const recovered = importLauncher(await file.text());
+    const details = recovered.warnings.join(" ");
+    if (recovered.requiresReview &&
+        !confirm("This launcher cannot be reproduced exactly.\n\n" + details + "\n\nLoad the recovered settings anyway? Your original file will not be changed.")) {
+      message.textContent = "Import cancelled. Current settings were not changed.";
+      return;
+    }
+    profile = recovered.profile;
+    renderControls();
+    update();
+    message.textContent = (recovered.source === "embedded"
+      ? "Launcher loaded from its embedded profile. Settings restored."
+      : "Existing launcher settings recovered.") + (details ? " " + details : "");
+    notify(message.textContent);
+  } catch (error) {
+    message.textContent = "Could not import launcher: " + error.message;
   }
 });
 

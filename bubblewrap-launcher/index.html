@@ -11,7 +11,7 @@
 </head>
 <body>
 <main>
-  <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side · 20261210-dotnet</span></div>
+  <div class="topline"><a class="back" href="../">‹ gpages</a><span class="version">Bubblewrap · Linux · Client-side · 20261219-import</span></div>
   <h1>Bubblewrap Launcher Generator</h1>
   <p class="subtitle">Click together a sandbox and download a ready-to-edit <code>start-isolated.sh</code>. Choose which host folders it can see, what it can change, and whether it gets network, GPU, CUDA, desktop, audio, USB, or raw HID access.</p>
 
@@ -29,7 +29,10 @@
         <option value="developer">General development workspace</option>
       </select></label>
       <button class="secondary" id="applyPreset" type="button">Apply preset</button>
+      <button class="secondary" id="importLauncher" type="button">Import launcher (.sh)</button>
+      <input type="file" id="launcherFile" accept=".sh,text/x-shellscript,application/x-shellscript,text/plain" hidden>
     </div>
+    <p class="hint" id="launcherImportMessage" role="status">Import an existing gpages launcher to edit it. Files are read locally, never executed or uploaded.</p>
   </section>
 
   <div class="layout">
@@ -176,7 +179,7 @@
 
       <section class="card profiles">
         <h2>Keep or move this setup</h2>
-        <p class="hint">Your edits are automatically saved in this browser only. Export/import a JSON profile to move the settings between devices.</p>
+        <p class="hint">Your edits are automatically saved in this browser only. Export/import a JSON profile to move settings between devices, or use Import launcher (.sh) at the top. New launchers also contain their own editable profile.</p>
         <div class="buttons small-buttons">
           <button class="secondary" type="button" id="exportProfile">Export JSON profile</button>
           <button class="secondary" type="button" id="importProfile">Import profile</button>
@@ -189,6 +192,6 @@
   </div>
   <footer>Based on <a href="https://github.com/containers/bubblewrap">Bubblewrap</a>. Namespace isolation limits access but cannot make malicious host files, drivers, or writable mounts harmless. Review the generated launcher before using it with untrusted code.</footer>
 </main>
-<script type="module" src="./app.mjs?v=20261210-dotnet"></script>
+<script type="module" src="./app.mjs?v=20261219-import"></script>
 </body>
 </html>
